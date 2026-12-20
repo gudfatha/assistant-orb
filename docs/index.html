@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Assistant</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Assistant">
+<meta name="theme-color" content="#030407">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#e9eef7;--dim:#8b95a8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 80% at 50% 45%,#0c0e16 0%,#030407 60%);color:var(--ink);font:16px/1.55 Outfit,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+#stage{width:min(96vw,72vh,720px);aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
+#stage:focus-visible{outline:2px solid #fff;outline-offset:-20px}
+canvas{width:100%;height:100%;display:block}
+#status{font-size:15px;color:var(--dim);min-height:24px;text-align:center}
+#caption{font-size:17px;max-width:640px;text-align:center;min-height:52px;opacity:0;transition:opacity .4s}
+#caption.on{opacity:.85}
+#setup{max-width:440px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 32px) 20px 40px;display:flex;flex-direction:column;gap:14px;-webkit-user-select:text;user-select:text;overflow:auto;height:100%}
+#setup h1{font-size:24px;margin:0}
+#setup p{margin:0;color:var(--dim);font-size:14px}
+#setup label{display:flex;flex-direction:column;gap:6px;font-weight:600}
+#setup input{font:inherit;font-weight:400;font-size:16px;color:#fff;background:#0d1018;border:1px solid #2a3040;border-radius:12px;padding:12px 14px}
+#setup button{font:inherit;font-weight:600;font-size:17px;color:#111;background:#ffb254;border:0;border-radius:24px;padding:13px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<form id="setup" hidden autocomplete="off">
+  <h1>Assistant setup</h1>
+  <p>These are saved only on this phone. To come back here later, open this page with #setup at the end of the address.</p>
+  <label>Claude API key <input id="f-key" type="password" placeholder="sk-ant-…" required></label>
+  <label>Zapier MCP server URL <input id="f-zap" type="url" placeholder="https://mcp.zapier.com/…" required></label>
+  <label>Zapier token (only if Zapier gave you one) <input id="f-tok" type="password"></label>
+  <button type="submit">Save</button>
+</form>
+<div id="main">
+  <button id="stage" type="button" aria-label="Start talking to the assistant"><canvas id="orb"></canvas></button>
+  <div id="status" role="status">Tap the orb once to start. Then just talk.</div>
+  <div id="caption" aria-live="polite"></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

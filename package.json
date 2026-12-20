@@ -1,0 +1,14 @@
+{
+  "name": "assistant-phone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=esm --minify --target=safari16 --outfile=docs/app.js && cp src/index.html docs/index.html && cp src/manifest.json src/icon-180.png src/icon-512.png docs/"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
