@@ -20,11 +20,15 @@ const store = {
 };
 function showSetup(on) {
   $('setup').hidden = !on; $('main').hidden = on;
-  if (on) { $('f-key').value = store.key; $('f-zap').value = store.zapUrl; $('f-tok').value = store.zapToken; }
+  if (on) {
+    $('f-key').value = store.key; $('f-zap').value = store.zapUrl; $('f-tok').value = store.zapToken;
+    const k = store.key;
+    $('f-saved').textContent = k ? `Key saved now: ${k.slice(0, 12)}…${k.slice(-4)} (${k.length} characters).` : 'No key saved yet.';
+  }
 }
 $('setup').addEventListener('submit', e => {
   e.preventDefault();
-  localStorage.setItem('claudeKey', $('f-key').value.trim());
+  localStorage.setItem('claudeKey', $('f-key').value.replace(/[\s\u200B-\u200D\uFEFF]+/g, ''));
   localStorage.setItem('zapierUrl', $('f-zap').value.trim());
   localStorage.setItem('zapierToken', $('f-tok').value.trim());
   history.replaceState(null, '', location.pathname);
@@ -378,26 +382,37 @@ function speak(text) {
   });
 }
 
+let setupError = '';
 async function handle(said) {
   busy = true; setMode('thinking'); setStatus('Thinking…'); showCaption('');
   let reply;
   try { reply = await ask(said); }
   catch (e) {
     if (convo.at(-1)?.role === 'user') convo.pop();   // keep turns alternating
-    if (e instanceof Anthropic.AuthenticationError) reply = 'My Claude API key isn\'t working. Open the setup page to fix it.';
+    const detail = e?.error?.error?.message || e?.message || String(e);
+    if (e instanceof Anthropic.AuthenticationError) {
+      reply = 'Claude rejected my API key. I\'ve opened the setup screen so you can paste a fresh one.';
+      setupError = `Claude said: ${detail}`;
+    }
     else if (e instanceof Anthropic.RateLimitError) reply = 'I\'m being rate limited. Give me a minute.';
-    else if (e instanceof Anthropic.APIError) reply = `The Claude service returned an error, code ${e.status}.`;
-    else reply = 'Sorry, I couldn\'t reach the internet.';
+    else if (e instanceof Anthropic.APIError) reply = `The Claude service returned an error, code ${e.status}: ${detail}`;
+    else reply = `Sorry, I couldn't reach the internet. ${detail}`;
   }
   if (pendingDraft) pendingDraft.readBack = true;   // it has now been read back to him
   if (pendingPost) pendingPost.readBack = true;
   showCaption(reply);
   await speak(reply);
   busy = false; setMode('idle');
+  if (setupError) { active = false; $('f-err').textContent = setupError; setupError = ''; showSetup(true); return; }
   if (active) startListening(); else setStatus('Tap the orb to talk');
 }
 
+let holdTimer = null, held = false;
+$('stage').addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { held = true; $('f-err').textContent = ''; showSetup(true); }, 1500); });
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('stage').addEventListener(ev, () => clearTimeout(holdTimer)));
+$('stage').addEventListener('contextmenu', e => e.preventDefault());
 $('stage').addEventListener('click', () => {
+  if (held) { held = false; return; }   // that was a press-and-hold, not a tap
   if (speaking) { speaking = false; speechSynthesis.cancel(); }
   if (listening) { rec && rec.stop(); return; }   // tap while talking = I'm done
   // Unlock speech on iPhone: the first utterance must start from a tap.

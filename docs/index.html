@@ -18,7 +18,7 @@
 html,body{height:100%}
 body{margin:0;background:radial-gradient(120% 80% at 50% 45%,#0c0e16 0%,#030407 60%);color:var(--ink);font:16px/1.55 Outfit,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 #main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
-#stage{width:min(96vw,72vh,720px);aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
+#stage{-webkit-touch-callout:none;width:min(96vw,72vh,720px);aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
 #stage:focus-visible{outline:2px solid #fff;outline-offset:-20px}
 canvas{width:100%;height:100%;display:block}
 #status{font-size:15px;color:var(--dim);min-height:24px;text-align:center}
@@ -36,7 +36,9 @@ canvas{width:100%;height:100%;display:block}
 <body>
 <form id="setup" hidden autocomplete="off">
   <h1>Assistant setup</h1>
-  <p>These are saved only on this phone. To come back here later, open this page with #setup at the end of the address.</p>
+  <p>These are saved only on this phone. To come back here later, press and hold the orb for two seconds.</p>
+  <p id="f-err" style="color:#ff9a7a" role="alert"></p>
+  <p id="f-saved"></p>
   <label>Claude API key <input id="f-key" type="password" placeholder="sk-ant-…" required></label>
   <label>Zapier MCP server URL <input id="f-zap" type="url" placeholder="https://mcp.zapier.com/…" required></label>
   <label>Zapier token (only if Zapier gave you one) <input id="f-tok" type="password"></label>
@@ -47,6 +49,6 @@ canvas{width:100%;height:100%;display:block}
   <div id="status" role="status">Tap the orb once to start. Then just talk.</div>
   <div id="caption" aria-live="polite"></div>
 </div>
-<script type="module" src="app.js?v=1797747205"></script>
+<script type="module" src="app.js?v=1797748012"></script>
 </body>
 </html>
