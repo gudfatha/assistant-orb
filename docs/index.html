@@ -30,25 +30,32 @@ canvas{width:100%;height:100%;display:block}
 #setup label{display:flex;flex-direction:column;gap:6px;font-weight:600}
 #setup input{font:inherit;font-weight:400;font-size:16px;color:#fff;background:#0d1018;border:1px solid #2a3040;border-radius:12px;padding:12px 14px}
 #setup button{font:inherit;font-weight:600;font-size:17px;color:#111;background:#ffb254;border:0;border-radius:24px;padding:13px}
+#gear{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:14px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.06);color:var(--dim);display:grid;place-items:center;cursor:pointer}
+#gear:active{background:rgba(255,255,255,.14)}
+#gear svg{width:22px;height:22px}
+#setup .row{display:flex;gap:10px}
+#setup .row button{flex:1}
+#setup button.secondary{background:#1a1f2c;color:var(--ink)}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <form id="setup" hidden autocomplete="off">
   <h1>Assistant setup</h1>
-  <p>These are saved only on this phone. To come back here later, press and hold the orb for two seconds.</p>
+  <p>These are saved only on this phone. To come back here later, tap the gear in the top corner.</p>
   <p id="f-err" style="color:#ff9a7a" role="alert"></p>
   <p id="f-saved"></p>
   <label>Claude API key <input id="f-key" type="password" placeholder="sk-ant-…" required></label>
   <label>Zapier MCP server URL <input id="f-zap" type="url" placeholder="https://mcp.zapier.com/…" required></label>
   <label>Zapier token (only if Zapier gave you one) <input id="f-tok" type="password"></label>
-  <button type="submit">Save</button>
+  <div class="row"><button type="button" id="f-cancel" class="secondary">Cancel</button><button type="submit">Save</button></div>
 </form>
 <div id="main">
+  <button id="gear" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   <button id="stage" type="button" aria-label="Start talking to the assistant"><canvas id="orb"></canvas></button>
   <div id="status" role="status">Tap the orb once to start. Then just talk.</div>
   <div id="caption" aria-live="polite"></div>
 </div>
-<script type="module" src="app.js?v=1797748012"></script>
+<script type="module" src="app.js?v=1797748194"></script>
 </body>
 </html>

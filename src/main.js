@@ -34,6 +34,12 @@ $('setup').addEventListener('submit', e => {
   history.replaceState(null, '', location.pathname);
   client = null; showSetup(false);
 });
+function openSettings() {
+  active = false; speaking = false; speechSynthesis.cancel(); rec && rec.abort();
+  $('f-err').textContent = ''; showSetup(true);
+}
+$('gear').addEventListener('click', openSettings);
+$('f-cancel').addEventListener('click', () => { if (store.key && store.zapUrl) { history.replaceState(null, '', location.pathname); showSetup(false); } });
 const needSetup = () => !store.key || !store.zapUrl || location.hash === '#setup';
 addEventListener('hashchange', () => showSetup(needSetup()));
 showSetup(needSetup());
@@ -408,7 +414,7 @@ async function handle(said) {
 }
 
 let holdTimer = null, held = false;
-$('stage').addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { held = true; $('f-err').textContent = ''; showSetup(true); }, 1500); });
+$('stage').addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { held = true; openSettings(); }, 1500); });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('stage').addEventListener(ev, () => clearTimeout(holdTimer)));
 $('stage').addEventListener('contextmenu', e => e.preventDefault());
 $('stage').addEventListener('click', () => {
