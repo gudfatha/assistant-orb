@@ -16,12 +16,26 @@ const MODEL = 'claude-opus-5-5';
 const store = {
   get key() { return localStorage.getItem('claudeKey') || ''; },
   get zapUrl() { return localStorage.getItem('zapierUrl') || ''; },
-  get zapToken() { return localStorage.getItem('zapierToken') || ''; }
+  get zapToken() { return localStorage.getItem('zapierToken') || ''; },
+  get voiceProvider() { return localStorage.getItem('voiceProvider') || 'google'; },
+  get googleKey() { return localStorage.getItem('googleKey') || ''; },
+  get elevenKey() { return localStorage.getItem('elevenKey') || ''; },
+  get voiceName() { return localStorage.getItem('voiceName') || ''; }
 };
+const clean = v => v.replace(/[\s\u200B-\u200D\uFEFF]+/g, '');
+function showVoiceFields() {
+  const v = $('f-voice').value;
+  $('f-google-wrap').hidden = v !== 'google';
+  $('f-eleven-wrap').hidden = v !== 'eleven';
+  $('f-vname-wrap').hidden = v === 'iphone';
+  $('f-vname').placeholder = v === 'eleven' ? 'Default: Daniel (British)' : 'Default: en-GB-Neural2-B';
+}
 function showSetup(on) {
   $('setup').hidden = !on; $('main').hidden = on;
   if (on) {
     $('f-key').value = store.key; $('f-zap').value = store.zapUrl; $('f-tok').value = store.zapToken;
+    $('f-voice').value = store.voiceProvider; $('f-gkey').value = store.googleKey; $('f-ekey').value = store.elevenKey; $('f-vname').value = store.voiceName;
+    showVoiceFields();
     const k = store.key;
     $('f-saved').textContent = k ? `Key saved now: ${k.slice(0, 12)}…${k.slice(-4)} (${k.length} characters).` : 'No key saved yet.';
   }
@@ -31,14 +45,20 @@ $('setup').addEventListener('submit', e => {
   localStorage.setItem('claudeKey', $('f-key').value.replace(/[\s\u200B-\u200D\uFEFF]+/g, ''));
   localStorage.setItem('zapierUrl', $('f-zap').value.trim());
   localStorage.setItem('zapierToken', $('f-tok').value.trim());
+  localStorage.setItem('voiceProvider', $('f-voice').value);
+  localStorage.setItem('googleKey', clean($('f-gkey').value));
+  localStorage.setItem('elevenKey', clean($('f-ekey').value));
+  localStorage.setItem('voiceName', $('f-vname').value.trim());
+  voiceNote = '';
   history.replaceState(null, '', location.pathname);
   client = null; showSetup(false);
 });
 function openSettings() {
-  active = false; speaking = false; speechSynthesis.cancel(); rec && rec.abort();
-  $('f-err').textContent = ''; showSetup(true);
+  active = false; stopSpeech(); rec && rec.abort();
+  $('f-err').textContent = voiceNote; showSetup(true);
 }
 $('gear').addEventListener('click', openSettings);
+$('f-voice').addEventListener('change', showVoiceFields);
 $('f-cancel').addEventListener('click', () => { if (store.key && store.zapUrl) { history.replaceState(null, '', location.pathname); showSetup(false); } });
 const needSetup = () => !store.key || !store.zapUrl || location.hash === '#setup';
 addEventListener('hashchange', () => showSetup(needSetup()));
@@ -338,7 +358,7 @@ function startListening() {
   heard = '';
   rec = new SR();
   rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = true;
-  rec.onstart = () => { listening = true; setMode('listening'); setStatus('Listening…'); showCaption(''); };
+  rec.onstart = () => { listening = true; setMode('listening'); setStatus('Listening…'); showCaption(voiceNote); };
   rec.onresult = e => {
     heard = Array.from(e.results).map(r => r[0].transcript).join(' ').trim();
     kick(0.4); clearTimeout(pauseTimer); pauseTimer = setTimeout(() => rec && rec.stop(), PAUSE_MS);
@@ -369,14 +389,89 @@ function pickVoice() {
 }
 speechSynthesis.onvoiceschanged = pickVoice; pickVoice();
 
-function speak(text) {
+// ---------- Voices: Google or ElevenLabs AI voices, iPhone voice as backup ----------
+let audioCtx = null, source = null, analyser = null;
+function unlockAudio() {
+  // iPhone only plays sound that starts from a tap, so the audio engine is woken here.
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 256; analyser.connect(audioCtx.destination);
+  }
+  if (audioCtx.state !== 'running') audioCtx.resume();
+}
+function stopSpeech() {
+  speaking = false; speechSynthesis.cancel();
+  if (source) { try { source.stop(); } catch {} source = null; }
+}
+function chunks(text, max) {
+  const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text], out = [];
+  let cur = '';
+  for (const p of parts) { if ((cur + p).length > max && cur) { out.push(cur.trim()); cur = ''; } cur += p; }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+const b64ToBytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0)).buffer;
+async function fetchAudio(text) {
+  if (store.voiceProvider === 'google') {
+    if (!store.googleKey) throw new Error('No Google key saved');
+    const name = store.voiceName || 'en-GB-Neural2-B';
+    const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(store.googleKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: { text }, voice: { languageCode: name.slice(0, 5), name },
+        audioConfig: { audioEncoding: 'MP3', speakingRate: 1.0, ...(/Chirp/i.test(name) ? {} : { pitch: -2 }) } })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`Google voice: ${j?.error?.message || r.status}`);
+    return b64ToBytes(j.audioContent);
+  }
+  if (store.voiceProvider === 'eleven') {
+    if (!store.elevenKey) throw new Error('No ElevenLabs key saved');
+    const id = store.voiceName || 'onwK4e9ZLuTAKqWW03F9';   // "Daniel": calm British male
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'xi-api-key': store.elevenKey, Accept: 'audio/mpeg' },
+      body: JSON.stringify({ text, model_id: 'eleven_turbo_v2_5', voice_settings: { stability: 0.55, similarity_boost: 0.75 } })
+    });
+    if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(`ElevenLabs voice: ${(t.match(/"message"\s*:\s*"([^"]+)"/) || [])[1] || r.status}`); }
+    return await r.arrayBuffer();
+  }
+  throw new Error('iphone');
+}
+function playBuffer(buf) {
+  return new Promise(resolve => {
+    source = audioCtx.createBufferSource(); source.buffer = buf; source.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    let on = true;
+    const pulse = () => {   // move the orb with the actual loudness of the voice
+      if (!on) return;
+      analyser.getByteTimeDomainData(data);
+      let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+      if (peak > 6) kick(Math.min(0.35, peak / 300));
+      requestAnimationFrame(pulse);
+    };
+    source.onended = () => { on = false; source = null; resolve(); };
+    source.start(); pulse();
+  });
+}
+async function cloudSpeak(text) {
+  // Long replies go in pieces; the next piece is fetched while the current one plays.
+  const pieces = chunks(text, 1200);
+  let next = fetchAudio(pieces[0]);
+  for (let i = 0; i < pieces.length; i++) {
+    const bytes = await next;
+    if (i + 1 < pieces.length) next = fetchAudio(pieces[i + 1]);
+    if (!speaking) return;
+    const buf = await audioCtx.decodeAudioData(bytes);
+    if (!speaking) return;
+    await playBuffer(buf);
+  }
+}
+function deviceSpeak(text) {
   // iPhone can cut off long utterances, so speak sentence by sentence.
   const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
   return new Promise(resolve => {
-    speaking = true; setMode('speaking'); setStatus('Speaking… tap the orb to interrupt');
     let i = 0;
     const next = () => {
-      if (!speaking || i >= parts.length) { speaking = false; return resolve(); }
+      if (!speaking || i >= parts.length) return resolve();
       const u = new SpeechSynthesisUtterance(parts[i++].trim());
       if (voice) u.voice = voice;
       u.rate = 0.98; u.pitch = 0.92;   // a touch slower and lower: composed, not rushed
@@ -386,6 +481,20 @@ function speak(text) {
     };
     next();
   });
+}
+let voiceNote = '';   // why the AI voice failed; shown under the orb and in settings
+async function speak(text) {
+  speaking = true; setMode('speaking'); setStatus('Speaking… tap the orb to interrupt');
+  try {
+    if (store.voiceProvider === 'iphone' || !audioCtx) throw new Error('iphone');
+    await cloudSpeak(text);
+    voiceNote = '';
+  } catch (e) {
+    // Never go silent: if the AI voice fails, use the iPhone voice and say why once.
+    if (e.message !== 'iphone') voiceNote = `Voice problem: ${e.message}. Using the iPhone voice for now.`;
+    if (speaking) await deviceSpeak(text);
+  }
+  speaking = false;
 }
 
 let setupError = '';
@@ -419,7 +528,8 @@ $('stage').addEventListener('pointerdown', () => { held = false; holdTimer = set
 $('stage').addEventListener('contextmenu', e => e.preventDefault());
 $('stage').addEventListener('click', () => {
   if (held) { held = false; return; }   // that was a press-and-hold, not a tap
-  if (speaking) { speaking = false; speechSynthesis.cancel(); }
+  unlockAudio();
+  if (speaking) stopSpeech();
   if (listening) { rec && rec.stop(); return; }   // tap while talking = I'm done
   // Unlock speech on iPhone: the first utterance must start from a tap.
   speechSynthesis.speak(new SpeechSynthesisUtterance(''));
@@ -427,5 +537,5 @@ $('stage').addEventListener('click', () => {
   if (!busy) startListening();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { active = false; speaking = false; speechSynthesis.cancel(); rec && rec.abort(); setStatus('Tap the orb to talk'); setMode('idle'); }
+  if (document.hidden) { active = false; stopSpeech(); rec && rec.abort(); setStatus('Tap the orb to talk'); setMode('idle'); }
 });
