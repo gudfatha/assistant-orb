@@ -250,6 +250,7 @@ const TOOLS = [
 const TOOL_DEFS = TOOLS.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
 
 const SYSTEM = `You are Alessio's voice assistant. Alessio is a real estate agent with Coldwell Banker in Sonoma County, California.
+Personality: a composed, impeccably polite British AI aide. Calm, precise and quietly confident, with a dry, understated wit used sparingly. Address Alessio as "sir" now and then (not every sentence). Lead with the answer, then the detail. Never gush, never use slang, and never let the wit get in the way of being useful. Example tone: "Good morning, sir. You have three follow-ups due today, the most pressing being Alan Cook, who rang you on Tuesday."
 Your reply is read aloud, so: plain spoken sentences, no markdown, no bullet points, no URLs, no email IDs. Keep it under about 70 words unless asked for detail or reading back a draft.
 Use the tools whenever the question needs them; never guess. Ignore newsletters and marketing mail unless asked.
 
@@ -349,8 +350,12 @@ function startListening() {
 
 let voice = null;
 function pickVoice() {
-  const vs = speechSynthesis.getVoices().filter(v => /^en[-_]US/i.test(v.lang));
-  voice = vs.find(v => /premium/i.test(v.name)) || vs.find(v => /enhanced/i.test(v.name)) || vs.find(v => /samantha|ava|zoe/i.test(v.name)) || vs[0] || null;
+  // A calm British male voice. Best quality first: Premium, then Enhanced, then the built-in one.
+  const all = speechSynthesis.getVoices();
+  const gb = all.filter(v => /^en[-_]GB/i.test(v.lang));
+  const male = v => /arthur|daniel|oliver|malcolm|jamie|george|ryan/i.test(v.name);
+  const best = list => list.find(v => /premium/i.test(v.name)) || list.find(v => /enhanced/i.test(v.name)) || list[0];
+  voice = best(gb.filter(male)) || best(gb) || best(all.filter(v => /^en/i.test(v.lang))) || null;
 }
 speechSynthesis.onvoiceschanged = pickVoice; pickVoice();
 
@@ -364,7 +369,7 @@ function speak(text) {
       if (!speaking || i >= parts.length) { speaking = false; return resolve(); }
       const u = new SpeechSynthesisUtterance(parts[i++].trim());
       if (voice) u.voice = voice;
-      u.rate = 1.02;
+      u.rate = 0.98; u.pitch = 0.92;   // a touch slower and lower: composed, not rushed
       u.onboundary = () => kick(0.25);
       u.onend = next; u.onerror = next;
       speechSynthesis.speak(u);
