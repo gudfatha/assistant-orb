@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1080px;height:1350px;overflow:hidden}
+  body{font-family:Inter,system-ui,sans-serif;color:#fff;background:#0b1a3d;position:relative}
+  .bg{position:absolute;inset:0;background:radial-gradient(120% 80% at 85% 0%,#1f4fb8 0%,rgba(31,79,184,0) 55%),radial-gradient(90% 70% at 0% 100%,#0e2c6e 0%,rgba(14,44,110,0) 60%),linear-gradient(160deg,#0a1f4d,#071330)}
+  .hills{position:absolute;left:0;right:0;bottom:150px;height:260px;opacity:.16}
+  .wrap{position:absolute;inset:0;padding:96px 90px 0;display:flex;flex-direction:column}
+  .kicker{display:inline-flex;align-items:center;gap:14px;font-weight:600;font-size:30px;letter-spacing:.16em;text-transform:uppercase;color:#9cc0ff}
+  .kicker:before{content:"";width:54px;height:3px;background:#d4b26a}
+  h1{font-family:"Playfair Display",Georgia,serif;font-weight:700;font-size:var(--h,104px);line-height:1.05;margin-top:44px;letter-spacing:-.01em}
+  h1 em{font-style:normal;color:#e8c97f}
+  .body{margin-top:48px;font-size:42px;line-height:1.42;color:#dbe6ff;max-width:900px}
+  .body b{color:#fff;font-weight:600}
+  ul{list-style:none;margin-top:46px;display:flex;flex-direction:column;gap:30px}
+  li{display:flex;gap:26px;font-size:40px;line-height:1.35;color:#dbe6ff}
+  li span.n{flex:none;width:62px;height:62px;border-radius:50%;border:2px solid #d4b26a;color:#e8c97f;display:grid;place-items:center;font-weight:700;font-size:30px;margin-top:-4px}
+  li b{color:#fff;font-weight:600}
+  .swipe{margin-top:auto;margin-bottom:200px;font-size:32px;font-weight:600;color:#9cc0ff;letter-spacing:.04em}
+  .foot{position:absolute;left:0;right:0;bottom:0;height:150px;padding:0 90px;display:flex;align-items:center;justify-content:space-between;background:rgba(3,10,28,.55);border-top:1px solid rgba(212,178,106,.45)}
+  .who{display:flex;flex-direction:column;gap:6px}
+  .name{font-size:36px;font-weight:700;letter-spacing:.02em}
+  .meta{font-size:24px;color:#a9bbe0;letter-spacing:.03em}
+  .page{font-size:26px;color:#a9bbe0;font-weight:600}
+</style></head>
+<body>
+<div class="bg"></div>
+<svg class="hills" viewBox="0 0 1080 260" preserveAspectRatio="none"><path d="M0 200 C150 120 260 160 380 110 C520 50 640 150 760 120 C880 90 960 40 1080 80 L1080 260 L0 260Z" fill="#9cc0ff"/><path d="M0 230 C180 170 330 210 470 170 C620 130 760 210 900 180 C980 160 1040 150 1080 160 L1080 260 L0 260Z" fill="#d4b26a" opacity=".6"/></svg>
+<div class="wrap" id="slot"></div>
+<div class="foot"><div class="who"><div class="name">Alessio Vastola</div><div class="meta" id="meta"></div></div><div class="page" id="page"></div></div>
+<script>
+  const q = new URLSearchParams(location.search), d = JSON.parse(q.get('d'));
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/__(.+?)__/g,'<em>$1</em>');
+  let h = `<div class="kicker">${esc(d.kicker||'')}</div><h1 style="--h:${d.size||104}px">${esc(d.title)}</h1>`;
+  if (d.body) h += `<p class="body">${esc(d.body)}</p>`;
+  if (d.list) h += `<ul>${d.list.map((x,i)=>`<li><span class="n">${i+1}</span><span>${esc(x)}</span></li>`).join('')}</ul>`;
+  if (d.swipe) h += `<div class="swipe">${esc(d.swipe)}</div>`;
+  document.getElementById('slot').innerHTML = h;
+  document.getElementById('meta').textContent = `Coldwell Banker Realty · DRE #${d.dre || '00000000'}`;
+  document.getElementById('page').textContent = d.page || '';
+</script></body></html>
