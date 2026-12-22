@@ -17,7 +17,7 @@ const store = {
   get key() { return localStorage.getItem('claudeKey') || ''; },
   get zapUrl() { return localStorage.getItem('zapierUrl') || ''; },
   get zapToken() { return localStorage.getItem('zapierToken') || ''; },
-  get voiceProvider() { return localStorage.getItem('voiceProvider') || 'google'; },
+  get voiceProvider() { return localStorage.getItem('voiceProvider') || 'iphone'; },
   get googleKey() { return localStorage.getItem('googleKey') || ''; },
   get elevenKey() { return localStorage.getItem('elevenKey') || ''; },
   get voiceName() { return localStorage.getItem('voiceName') || ''; }
@@ -486,7 +486,9 @@ let voiceNote = '';   // why the AI voice failed; shown under the orb and in set
 async function speak(text) {
   speaking = true; setMode('speaking'); setStatus('Speaking… tap the orb to interrupt');
   try {
-    if (store.voiceProvider === 'iphone' || !audioCtx) throw new Error('iphone');
+    // No key saved for the chosen AI voice: just use the iPhone voice, quietly.
+    const p = store.voiceProvider;
+    if (p === 'iphone' || !audioCtx || (p === 'google' && !store.googleKey) || (p === 'eleven' && !store.elevenKey)) throw new Error('iphone');
     await cloudSpeak(text);
     voiceNote = '';
   } catch (e) {
