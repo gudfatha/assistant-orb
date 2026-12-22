@@ -6,7 +6,8 @@
     "build": "esbuild src/main.js --bundle --format=esm --minify --target=safari16 --outfile=docs/app.js && sed \"s/app.js/app.js?v=$(date +%s)/\" src/index.html > docs/index.html && cp src/manifest.json src/icon-180.png src/icon-512.png docs/"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.23.0"
+    "@anthropic-ai/sdk": "^1.23.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

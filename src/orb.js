@@ -1,132 +1,249 @@
-// The animated orb, same drawing as the Claude artifact version.
-const $ = id => document.getElementById(id);
-const cv = $('orb'), ctx = cv.getContext('2d');
+// The 3D orb: a dark glass sphere with a gold and blue rim light, a surface that
+// ripples with the voice, two rings orbiting it in depth, and drifting sparks.
+// Falls back to the flat 2D orb where WebGL is not available.
+import {
+  WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, Points, IcosahedronGeometry, TorusGeometry,
+  PlaneGeometry, BufferGeometry, Float32BufferAttribute, ShaderMaterial, Color, AdditiveBlending, Vector3
+} from 'three';
+import { start2d } from './orb2d.js';
+
+const cv = document.getElementById('orb');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// ---------- Orb ----------
-// mode: idle | listening | thinking | speaking. level 0..1 is how much it moves.
-// A dark sphere with a gold/blue rim light and two tilted rings orbiting it.
-const orb = { mode: 'idle', level: 0, phase: 0, speed: 0.18, warm: 0.5 };
+// mode: idle | listening | thinking | speaking
 const MODE = {
-  idle:      { speed: 0.18, warm: 0.5 },   // slow orbit, balanced light
-  listening: { speed: 0.45, warm: 0.1 },   // you talking: cool blue-white
-  thinking:  { speed: 2.4,  warm: 0.45 },  // rings spin fast
-  speaking:  { speed: 0.7,  warm: 0.9 }    // assistant talking: warm gold flare
+  idle:      { speed: 0.25, warm: 0.5,  spin: 0.08 },
+  listening: { speed: 0.6,  warm: 0.08, spin: 0.15 },   // you talking: cool blue-white
+  thinking:  { speed: 2.6,  warm: 0.45, spin: 0.6 },    // rings race
+  speaking:  { speed: 0.9,  warm: 0.92, spin: 0.2 }     // assistant talking: warm gold
 };
-const GOLD = [255, 178, 84], BLUE = [160, 190, 255];
-let bump = 0, last = 0; // bump: extra energy from words arriving
+const orb = { mode: 'idle', level: 0, phase: 0, speed: 0.25, warm: 0.5, spin: 0.08 };
+let bump = 0;
+let api = { setMode: m => { orb.mode = m; }, kick: n => { bump = Math.min(1, bump + n); } };
 
-function setMode(m) { orb.mode = m; }
-function kick(n) { bump = Math.min(1, bump + n); }
+const GOLD = new Color(1.0, 0.66, 0.28), BLUE = new Color(0.55, 0.7, 1.0);
 
-function size() {
-  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
-  cv.width = r.width * d; cv.height = r.height * d;
-}
-const ro = new ResizeObserver(size); ro.observe(cv);
+// ---------- shaders ----------
+const NOISE = /* glsl */`
+vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
+vec4 mod289(vec4 x){return x-floor(x*(1./289.))*289.;}
+vec4 permute(vec4 x){return mod289(((x*34.)+1.)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1./6.,1./3.); const vec4 D=vec4(0.,.5,1.,2.);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
+  float n_=.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.+1.; vec4 s1=floor(b1)*2.+1.; vec4 sh=-step(h,vec4(0.));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.); m=m*m;
+  return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}`;
 
-function frame(t) {
-  const s = t / 1000, dt = Math.min(0.05, s - last); last = s;
-  let target = 0.06 + 0.04 * Math.sin(s * 1.2);
-  if (orb.mode === 'listening') target = 0.2 + bump * 0.7;
-  if (orb.mode === 'thinking') target = 0.3;
-  if (orb.mode === 'speaking') target = 0.3 + 0.5 * Math.abs(Math.sin(s * 9.5) * Math.sin(s * 3.1 + 1));
-  bump *= 0.94;
-  orb.level += (target - orb.level) * 0.12;
-  const m = MODE[orb.mode];
-  orb.speed += (m.speed - orb.speed) * 0.04;
-  orb.warm += (m.warm - orb.warm) * 0.05;
-  orb.phase += orb.speed * dt * (reduced ? 0.2 : 1);
-  draw(s);
+const sphereVert = /* glsl */`
+uniform float uTime, uLevel;
+varying vec3 vN, vView, vObj; varying float vDisp;
+${NOISE}
+void main(){
+  float n = snoise(normal * 1.6 + vec3(0., uTime * 0.35, 0.)) * 0.6 + snoise(normal * 3.4 - uTime * 0.6) * 0.4;
+  float disp = n * (0.012 + uLevel * 0.05);
+  vec3 p = position + normal * disp;
+  vDisp = n; vObj = normal;
+  vec4 mv = modelViewMatrix * vec4(p, 1.);
+  vView = normalize(-mv.xyz);
+  vN = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const sphereFrag = /* glsl */`
+uniform float uTime, uLevel, uWarm;
+uniform vec3 uGold, uBlue;
+varying vec3 vN, vView, vObj; varying float vDisp;
+${NOISE}
+void main(){
+  vec3 n = normalize(vN);
+  float fres = pow(1. - max(dot(n, vView), 0.), 3.4);
+  // rim colour: gold toward upper right, blue-white toward lower left, shifted by mood
+  float side = clamp(0.5 + 0.5 * dot(n.xy, normalize(vec2(1., 0.9))), 0., 1.);
+  vec3 rim = mix(uBlue * 1.15, uGold, clamp(side * 0.85 + uWarm * 0.5 - 0.2, 0., 1.));
+  // inner energy swirling under the glass
+  float swirl = snoise(vObj * 2.2 + vec3(uTime * 0.25, -uTime * 0.18, uTime * 0.1));
+  float glow = smoothstep(0.2, 1.0, swirl) * (0.05 + uLevel * 0.45);
+  float depth = 1. - fres;
+  vec3 body = vec3(0.008, 0.011, 0.022) * (0.6 + depth) + mix(uBlue, uGold, uWarm) * glow * depth * 0.5;
+  // key light highlight, upper left
+  vec3 L = normalize(vec3(-0.5, 0.7, 0.8));
+  float spec = pow(max(dot(reflect(-L, n), vView), 0.), 60.) * 0.8;
+  vec3 col = body + rim * fres * (1.6 + uLevel * 1.6) + vec3(0.8, 0.85, 1.) * spec * 0.7;
+  gl_FragColor = vec4(col, 1.);
+}`;
+
+const ringVert = /* glsl */`
+varying vec2 vUv; varying vec3 vN, vView;
+void main(){
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.);
+  vView = normalize(-mv.xyz); vN = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const ringFrag = /* glsl */`
+uniform float uHead, uLevel, uWarm, uAlpha, uGlow;
+uniform vec3 uGold, uBlue;
+varying vec2 vUv; varying vec3 vN, vView;
+void main(){
+  float a = vUv.x * 6.28318;
+  float d = abs(mod(a - uHead + 3.14159, 6.28318) - 3.14159);
+  float streak = exp(-d * d / 0.25) + 0.35 * exp(-pow(3.14159 - d, 2.) / 0.4);
+  vec3 col = mix(uBlue, uGold, clamp(0.5 + 0.5 * cos(a) * 0.8 + uWarm * 0.4 - 0.1, 0., 1.));
+  float edge = uGlow > 0.5 ? pow(max(dot(normalize(vN), vView), 0.), 1.5) : 1.;
+  float lum = uAlpha * (0.25 + streak * (1.2 + uLevel * 2.)) * (0.8 + uLevel * 0.6) * edge;
+  vec3 c = col * lum; gl_FragColor = vec4(c, clamp(max(c.r, max(c.g, c.b)), 0., 1.));
+}`;
+
+const haloFrag = /* glsl */`
+uniform float uLevel, uWarm; uniform vec3 uGold, uBlue; varying vec2 vUv;
+void main(){
+  float r = length(vUv - 0.5) * 2.;
+  float g = smoothstep(1., 0.25, r) * (0.16 + uLevel * 0.4);
+  vec3 c = mix(uBlue, uGold, uWarm) * g * g * 1.6; gl_FragColor = vec4(c, clamp(max(c.r, max(c.g, c.b)), 0., 1.));
+}`;
+
+const sparkVert = /* glsl */`
+uniform float uTime, uLevel, uPx; attribute float aSeed; varying float vA;
+void main(){
+  vec3 p = position * (1. + uLevel * 0.25 + 0.04 * sin(uTime * 0.8 + aSeed * 20.));
+  vec4 mv = modelViewMatrix * vec4(p, 1.);
+  vA = 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * (1. + aSeed * 2.) + aSeed * 40.));
+  gl_PointSize = uPx * (0.8 + aSeed * 1.8) / -mv.z;
+  gl_Position = projectionMatrix * mv;
+}`;
+const sparkFrag = /* glsl */`
+uniform float uWarm, uLevel; uniform vec3 uGold, uBlue; varying float vA;
+void main(){
+  float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard;
+  float g = smoothstep(0.5, 0., d);
+  vec3 c = mix(uBlue, uGold, uWarm) * g * vA * (0.35 + uLevel * 0.8); gl_FragColor = vec4(c, clamp(max(c.r, max(c.g, c.b)), 0., 1.));
+}`;
+
+// ---------- scene ----------
+function start3d() {
+  const renderer = new WebGLRenderer({ canvas: cv, antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: 'high-performance' });
+  renderer.setClearColor(0x000000, 0);
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(32, 1, 0.1, 50);
+  camera.position.set(0, 0, 7.6);
+
+  const shared = { uTime: { value: 0 }, uLevel: { value: 0 }, uWarm: { value: 0.5 }, uGold: { value: GOLD }, uBlue: { value: BLUE } };
+
+  const halo = new Mesh(new PlaneGeometry(5.4, 5.4), new ShaderMaterial({
+    uniforms: shared, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: haloFrag, transparent: true, blending: AdditiveBlending, premultipliedAlpha: true, depthWrite: false
+  }));
+  halo.position.z = -2.5; scene.add(halo);
+
+  const sphere = new Mesh(new IcosahedronGeometry(1, 48), new ShaderMaterial({ uniforms: shared, vertexShader: sphereVert, fragmentShader: sphereFrag }));
+  scene.add(sphere);
+
+  // Two rings, each a thin bright core plus a soft wide glow, tilted in 3D.
+  const rings = [
+    { r: 1.95, tilt: [1.32, 0, -0.22], alpha: 1.0,  off: 0,   wob: 0.05 },
+    { r: 1.72, tilt: [1.18, 0, -0.06], alpha: 0.45, off: 2.4, wob: 0.08 }
+  ].map(cfg => {
+    const g = new Group(); g.rotation.set(...cfg.tilt);
+    const mk = (tube, glow, a) => {
+      const u = { ...shared, uHead: { value: 0 }, uAlpha: { value: a }, uGlow: { value: glow } };
+      const m = new Mesh(new TorusGeometry(cfg.r, tube, 12, 256), new ShaderMaterial({
+        uniforms: u, vertexShader: ringVert, fragmentShader: ringFrag, transparent: true, blending: AdditiveBlending, premultipliedAlpha: true, depthWrite: false
+      }));
+      g.add(m); return u;
+    };
+    cfg.u = [mk(0.011, 0, cfg.alpha), mk(0.07, 1, cfg.alpha * 0.22)];
+    cfg.g = g; scene.add(g); return cfg;
+  });
+
+  // Sparks drifting in a shell around the sphere.
+  const N = 120, pos = [], seed = [];
+  for (let i = 0; i < N; i++) {
+    const v = new Vector3().randomDirection().multiplyScalar(1.35 + Math.random() * 1.3);
+    pos.push(v.x, v.y * 0.75, v.z); seed.push(Math.random());
+  }
+  const sg = new BufferGeometry();
+  sg.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  sg.setAttribute('aSeed', new Float32BufferAttribute(seed, 1));
+  const sparkU = { ...shared, uPx: { value: 40 } };
+  const sparks = new Points(sg, new ShaderMaterial({ uniforms: sparkU, vertexShader: sparkVert, fragmentShader: sparkFrag, transparent: true, blending: AdditiveBlending, premultipliedAlpha: true, depthWrite: false }));
+  scene.add(sparks);
+
+  function size() {
+    const r = cv.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(d); renderer.setSize(r.width, r.height, false);
+    camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+    sparkU.uPx.value = r.height * d * 0.06;
+  }
+  new ResizeObserver(size).observe(cv); size();
+
+  let last = 0, running = true;
+  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); running = false; });
+  cv.addEventListener('webglcontextrestored', () => { running = true; requestAnimationFrame(frame); });
+
+  function frame(t) {
+    if (!running) return;
+    const s = t / 1000, dt = Math.min(0.05, s - last); last = s;
+    let target = 0.06 + 0.04 * Math.sin(s * 1.2);
+    if (orb.mode === 'listening') target = 0.2 + bump * 0.7;
+    if (orb.mode === 'thinking') target = 0.3;
+    if (orb.mode === 'speaking') target = 0.3 + 0.5 * Math.abs(Math.sin(s * 9.5) * Math.sin(s * 3.1 + 1)) + bump * 0.3;
+    bump *= 0.94;
+    orb.level += (target - orb.level) * 0.12;
+    const m = MODE[orb.mode], k = reduced ? 0.2 : 1;
+    orb.speed += (m.speed - orb.speed) * 0.04;
+    orb.warm += (m.warm - orb.warm) * 0.05;
+    orb.spin += (m.spin - orb.spin) * 0.04;
+    orb.phase += orb.speed * dt * k;
+    const L = reduced ? orb.level * 0.4 : orb.level;
+
+    shared.uTime.value += dt * k * (1 + L * 1.5);
+    shared.uLevel.value = L;
+    shared.uWarm.value = orb.warm;
+
+    sphere.rotation.y += orb.spin * dt * k;
+    sphere.scale.setScalar(1 + L * 0.04);
+    for (const rg of rings) {
+      for (const u of rg.u) u.uHead.value = orb.phase * 2 + rg.off;
+      rg.g.rotation.x = rg.tilt[0] + Math.sin(s * 0.4 + rg.off) * rg.wob * k;
+      rg.g.rotation.y = Math.sin(s * 0.3 + rg.off) * rg.wob * k;
+      rg.g.rotation.z = rg.tilt[2] + orb.phase * 0.05;
+    }
+    sparks.rotation.y += (0.04 + orb.spin * 0.3) * dt * k;
+    sparks.rotation.x = Math.sin(s * 0.2) * 0.1;
+    // slow camera drift so the depth reads
+    camera.position.x = Math.sin(s * 0.23) * 0.3 * k;
+    camera.position.y = Math.sin(s * 0.17) * 0.35 * k;
+    camera.lookAt(0, 0, 0);
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
   requestAnimationFrame(frame);
 }
 
-const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
-const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a))})`;
-
-const RINGS = [
-  { rx: 2.05, ry: 0.4,  tilt: -0.2,  alpha: 0.95, off: 0 },
-  { rx: 1.8,  ry: 0.52, tilt: -0.08, alpha: 0.4,  off: 2.4 }
-];
-
-function draw(s) {
-  const w = cv.width, h = cv.height, cx = w / 2, cy = h / 2;
-  const L = reduced ? orb.level * 0.4 : orb.level;
-  const R = Math.min(w, h) * 0.2 * (1 + L * 0.05);
-  const glowCol = mix(BLUE, GOLD, orb.warm);
-  ctx.clearRect(0, 0, w, h);
-
-  // ambient halo
-  const halo = ctx.createRadialGradient(cx, cy, R * 0.8, cx, cy, R * 2.6);
-  halo.addColorStop(0, rgba(glowCol, 0.18 + L * 0.35));
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo; ctx.fillRect(0, 0, w, h);
-
-  for (const rg of RINGS) ring(rg, cx, cy, R, L, true);
-  sphere(cx, cy, R, L);
-  for (const rg of RINGS) ring(rg, cx, cy, R, L, false);
+try {
+  start3d();
+} catch (e) {
+  console.warn('3D orb unavailable, using the 2D orb:', e);
+  const flat = start2d(cv);
+  api = flat;
 }
 
-function ring(rg, cx, cy, R, L, back) {
-  const N = 360, ct = Math.cos(rg.tilt), st = Math.sin(rg.tilt);
-  const head = orb.phase + rg.off;
-  const pt = a => {
-    const x = Math.cos(a) * rg.rx * R, y = Math.sin(a) * rg.ry * R;
-    return [cx + x * ct - y * st, cy + x * st + y * ct];
-  };
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'butt';
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2, a2 = ((i + 1) / N) * Math.PI * 2;
-    if ((Math.sin(a) < 0) !== back) continue; // upper half passes behind the sphere
-    // colour: gold on the right, blue on the left, shifted by mood
-    const k = Math.min(1, Math.max(0, (1 + Math.cos(a)) / 2 * 0.8 + orb.warm * 0.4 - 0.1));
-    const col = mix(BLUE, GOLD, k);
-    // a bright streak travelling around the ring
-    let d = Math.abs(((a - head) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
-    const streak = Math.exp(-d * d / 0.35) + 0.4 * Math.exp(-((Math.PI - d) ** 2) / 0.5);
-    const base = (back ? 0.35 : 0.6) * rg.alpha * (0.35 + 0.65 * Math.abs(Math.cos(a)));
-    const lum = base * (0.5 + streak * (1 + L * 1.5)) * (0.8 + L * 0.6);
-    const [x1, y1] = pt(a), [x2, y2] = pt(a2);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-    ctx.strokeStyle = rgba(col, lum * 0.25); ctx.lineWidth = R * (0.07 + L * 0.06); ctx.stroke();
-    ctx.strokeStyle = rgba(col, lum); ctx.lineWidth = R * (0.012 + L * 0.01); ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function sphere(cx, cy, R, L) {
-  // dark glassy body
-  const body = ctx.createRadialGradient(cx - R * 0.25, cy - R * 0.3, R * 0.1, cx, cy, R);
-  body.addColorStop(0, '#0e111b'); body.addColorStop(0.7, '#05060b'); body.addColorStop(1, '#020306');
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = body; ctx.fill();
-
-  // faint inner reflection
-  ctx.beginPath(); ctx.arc(cx + R * 0.05, cy + R * 0.02, R * 0.82, Math.PI * 0.95, Math.PI * 1.6);
-  ctx.strokeStyle = rgba(BLUE, 0.12 + L * 0.1); ctx.lineWidth = R * 0.02; ctx.stroke();
-
-  // rim light: gold top-right, blue-white bottom-left
-  const lit = 0.75 + Math.min(0.25, L * 0.6);
-  const gold = rgba(GOLD, lit * (0.6 + orb.warm * 0.6)), blue = rgba([215, 225, 255], lit * (1.1 - orb.warm * 0.5));
-  let rim;
-  if (ctx.createConicGradient) {
-    rim = ctx.createConicGradient(-Math.PI / 4 + Math.sin(orb.phase * 0.5) * 0.25, cx, cy);
-    rim.addColorStop(0, gold); rim.addColorStop(0.27, 'rgba(0,0,0,0)');
-    rim.addColorStop(0.33, 'rgba(0,0,0,0)'); rim.addColorStop(0.5, blue);
-    rim.addColorStop(0.67, 'rgba(0,0,0,0)'); rim.addColorStop(0.75, 'rgba(0,0,0,0)'); rim.addColorStop(1, gold);
-  } else {
-    rim = ctx.createLinearGradient(cx + R, cy - R, cx - R, cy + R);
-    rim.addColorStop(0, gold); rim.addColorStop(1, blue);
-  }
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.strokeStyle = rim;
-  ctx.shadowColor = rgba(mix(BLUE, GOLD, orb.warm), 0.9); ctx.shadowBlur = R * (0.25 + L * 0.35);
-  ctx.globalAlpha = 0.35; ctx.lineWidth = R * (0.1 + L * 0.1); ctx.stroke();
-  ctx.globalAlpha = 1; ctx.lineWidth = R * (0.02 + L * 0.02); ctx.stroke();
-  ctx.shadowBlur = 0;
-  ctx.restore();
-}
-requestAnimationFrame(frame);
-export { setMode, kick };
+export const setMode = m => api.setMode(m);
+export const kick = n => api.kick(n);
