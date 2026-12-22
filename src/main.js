@@ -55,7 +55,7 @@ $('setup').addEventListener('submit', e => {
 });
 function openSettings() {
   active = false; stopSpeech(); rec && rec.abort();
-  $('f-err').textContent = voiceNote; showSetup(true);
+  $('f-err').textContent = [voiceNote, localStorage.getItem('lastZapIssue') && `Last app problem: ${localStorage.getItem('lastZapIssue')}`].filter(Boolean).join('\n'); showSetup(true);
 }
 $('gear').addEventListener('click', openSettings);
 $('f-voice').addEventListener('change', showVoiceFields);
@@ -103,7 +103,12 @@ async function zap(write, selected_api, action, tool_name, params) {
   if (!result) throw new Error(`Zapier was not reached (${res.stop_reason})`);
   const text = Array.isArray(result.content) ? result.content.filter(b => b.type === 'text').map(b => b.text).join('\n') : String(result.content ?? '');
   if (result.is_error) throw new Error(text.slice(0, 300) || 'Zapier error');
-  const data = parseLoose(text) ?? text;
+  const data = parseLoose(text);
+  if (data == null) {
+    const why = /^\s*[\[{]/.test(text) ? `Zapier's answer was cut off (${text.length} characters)` : `Zapier's answer was not readable: ${text.slice(0, 120)}`;
+    localStorage.setItem('lastZapIssue', `${new Date().toLocaleString()}: ${action}: ${why}`);
+    throw new Error(why);
+  }
   const err = dig(data, 'error');
   if (err) throw new Error(String(err).slice(0, 300));
   return data;
@@ -126,6 +131,13 @@ const FUB_ME = 3;                    // Alessio's Follow Up Boss user id
 const FUB = 'https://api.followupboss.com/v1';
 const OUTLOOK = 'MicrosoftOutlookCLIAPI';
 const out = (write, action, tool_name, params) => zap(write, OUTLOOK, action, tool_name, params);
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const qs = o => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+// Raw GETs keep answers small: only the fields and rows we need.
+const rawGet = (api, tool_name, url, headers) => zap(false, api, '_zap_raw_request', tool_name,
+  headers ? { fail_on_errors: true, method: 'GET', url, headers } : { fail_on_errors: true, method: 'GET', url });
+const outGet = (path, q, headers) => rawGet(OUTLOOK, 'microsoft_outlook_make_api_get_request', `${GRAPH}${path}?${qs(q)}`, headers);
+const todoGet = (path, q) => rawGet('MSTodoCLIAPI', 'microsoft_to_do_make_api_get_request', `${GRAPH}${path}?${qs(q)}`);
 const fubGet = (url, querystring) => zap(false, 'FollowUpBossCLIAPI', '_zap_raw_request', 'follow_up_boss_make_api_get_request',
   { fail_on_errors: true, method: 'GET', url: FUB + url, querystring });
 const fubPut = (url, body) => zap(true, 'FollowUpBossCLIAPI', '_zap_raw_request', 'follow_up_boss_make_api_mutating_request',
@@ -172,7 +184,7 @@ async function fubOverview() {
   const FIELDS = 'id,name,source,created,price,phones,emails,callsIncoming,textsReceived,emailsReceived,lastIncomingCall,lastReceivedText,lastReceivedEmail,lastSentText,lastSentEmail,lastOutgoingCall,nextTask';
   const [pp, tt] = await Promise.all([
     fubGet('/people', { limit: '100', fields: FIELDS }),
-    fubGet('/tasks', { assignedUserId: String(FUB_ME), limit: '100', sort: '-dueDate' })
+    fubGet('/tasks', { assignedUserId: String(FUB_ME), limit: '100', sort: 'dueDate', isCompleted: 'false', fields: 'id,personId,name,dueDate,isCompleted' })
   ]);
   const people = dig(pp, 'people') || [], tasks = dig(tt, 'tasks') || [];
   const names = Object.fromEntries(people.map(p => [p.id, p.name]));
@@ -192,16 +204,20 @@ const TOOLS = [
   { name: 'search_email', description: 'Search Alessio\'s Outlook mailbox. Leave everything empty for the latest mail. Returns id, sender, subject, date and preview. Use the id to draft a reply.',
     input_schema: obj({ query: { type: 'string', description: 'Words to search for (KQL works, e.g. subject:offer)' }, sender: { type: 'string', description: 'Sender email address' }, since: { type: 'string', description: 'YYYY-MM-DD' } }),
     run: async ({ query, sender, since }) => {
-      const p = {}; if (query) p.searchTerms = query; if (sender) p.fromAddress = sender; if (since) p.startDate = since;
-      const d = await out(false, 'bulk_find_emails', 'microsoft_outlook_bulk_find_emails', p);
-      const list = dig(d, 'results') || dig(d, 'emails') || dig(d, 'value') || [];
-      return slim(list, ['id', 'subject', 'from', 'sender', 'fromAddress', 'receivedDateTime', 'received', 'bodyPreview', 'preview', 'isRead']);
+      const select = 'id,subject,from,receivedDateTime,bodyPreview,isRead';
+      const kql = [query, sender && `from:${sender}`, since && `received>=${since}`].filter(Boolean).join(' ');
+      const d = kql
+        ? await outGet('/me/messages', { $search: `"${kql.replace(/"/g, '')}"`, $select: select, $top: '12' })
+        : await outGet('/me/mailFolders/inbox/messages', { $select: select, $orderby: 'receivedDateTime desc', $top: '12' });
+      return (dig(d, 'value') || []).map(m => ({ id: m.id, from: m.from?.emailAddress?.name || '', address: m.from?.emailAddress?.address || '',
+        subject: m.subject, received: m.receivedDateTime, unread: !m.isRead, preview: (m.bodyPreview || '').replace(/\s+/g, ' ').slice(0, 200) }));
     } },
   { name: 'search_calendar', description: 'List Alessio\'s Outlook calendar events between two date-times (ISO 8601, Pacific time).',
     input_schema: obj({ start: { type: 'string' }, end: { type: 'string' } }, ['start', 'end']),
     run: async ({ start, end }) => {
-      const d = await out(false, 'get_calendar_events_in_date_range', 'microsoft_outlook_get_calendar_events_in_date_rang', { startDateTime: start, endDateTime: end, selectFields: 'subject,start,end,location' });
-      return slim(dig(d, 'results') || dig(d, 'value') || [], ['subject', 'start', 'end', 'location'], 20);
+      const d = await outGet('/me/calendarView', { startDateTime: start, endDateTime: end, $select: 'subject,start,end,location', $orderby: 'start/dateTime', $top: '25' },
+        { Prefer: 'outlook.timezone="Pacific Standard Time"' });
+      return (dig(d, 'value') || []).map(e => ({ subject: e.subject, start: e.start?.dateTime?.slice(0, 16), end: e.end?.dateTime?.slice(0, 16), location: e.location?.displayName || '' }));
     } },
   { name: 'draft_reply', description: 'Save a reply to an existing email as a draft in Outlook (nothing is sent). Use the id from search_email. Also use it to redo a reply after changes; the old draft is discarded.',
     input_schema: obj({ email_id: { type: 'string' }, body: { type: 'string', description: 'Plain-text reply, signed "Best,\\nAlessio"' } }, ['email_id', 'body']),
@@ -236,9 +252,9 @@ const TOOLS = [
     run: async () => { await dropOldDraft(); return { discarded: true }; } },
   { name: 'todo_open_tasks', description: 'List Alessio\'s open Microsoft To Do tasks (title, due date, importance, id).', input_schema: obj(),
     run: async () => {
-      const d = await zap(false, 'MSTodoCLIAPI', 'task', 'microsoft_to_do_new_task', {});
-      return (dig(d, 'results') || []).filter(t => t.status !== 'completed')
-        .map(t => ({ id: t.id, title: t.subject || t.title, due: t.dueDateTime?.dateTime?.slice(0, 10) || null, importance: t.importance }));
+      const d = await todoGet(`/me/todo/lists/${TODO_LIST}/tasks`, { $filter: "status ne 'completed'", $top: '50' });
+      return (dig(d, 'value') || []).filter(t => t.status !== 'completed')
+        .map(t => ({ id: t.id, title: t.title || t.subject, due: t.dueDateTime?.dateTime?.slice(0, 10) || null, importance: t.importance }));
     } },
   { name: 'todo_add_task', description: 'Add a task to Alessio\'s Microsoft To Do list. due_date as YYYY-MM-DD.',
     input_schema: obj({ title: { type: 'string' }, due_date: { type: 'string' }, note: { type: 'string' }, importance: { type: 'string', enum: ['low', 'normal', 'high'] } }, ['title']),
